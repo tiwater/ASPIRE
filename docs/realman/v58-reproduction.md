@@ -38,7 +38,7 @@ python tools/realman/run_coffee_v58_reproduction.py --name v58_reproduction_001 
 
 每次必须使用新的 `--name`。流程仅允许仿真，输出目录保留原始轨迹、检查点和接触诊断；一次完整结果约占 2 GB 磁盘空间。视频和渲染帧不生成、不提交。
 
-完成后工具自动运行连续服务/杯交付验收和速度策略审计。成功条件是实验 `result.json` 报告 `experiment_success=true`、`error=null`，且两个审计命令都返回 0。结果摘要、日志和审计报告保存在该 trial 目录。
+完成后工具自动运行连续服务/杯交付验收和速度策略审计。v58 倾倒角速度限值为 **8°/s**，审计同时确认运行参数记录的限值为 8°/s、实测峰值不超过该值。成功条件是实验 `result.json` 报告 `experiment_success=true`、`error=null`，且两个审计命令都返回 0。结果摘要、日志和审计报告保存在该 trial 目录。
 
 对新运行做一次快照回放，可使用：
 

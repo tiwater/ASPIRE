@@ -14,6 +14,8 @@ from pathlib import Path
 
 import numpy as np
 
+V58_POUR_ANGULAR_SPEED_LIMIT_DEG_S = 8.0
+
 
 def audit_business_sequence(events, payload, capacity_ml, expected_cups):
     """Independently reconcile ordered service actions with the payload ledger."""
@@ -225,7 +227,9 @@ def audit(trial: Path, *, service: bool, expected_cups: int = 1):
     check(
         "loads_and_pour_rate",
         params["maximum_finger_normal_resultant_n_all_steps"] <= 50
-        and params["maximum_pour_angular_speed_deg_s"] <= 5,
+        and params["pour_angular_limit_deg_s"] == V58_POUR_ANGULAR_SPEED_LIMIT_DEG_S
+        and params["maximum_pour_angular_speed_deg_s"]
+        <= V58_POUR_ANGULAR_SPEED_LIMIT_DEG_S,
     )
     check(
         "stock_grip_drive",
@@ -335,9 +339,16 @@ def audit(trial: Path, *, service: bool, expected_cups: int = 1):
     )
     snapshots = trial / "implementation_snapshots"
     manifest = json.loads((snapshots / "captured_during_run.json").read_text())
+
+    def snapshot_path(name):
+        parts = Path(name).parts
+        if parts[0] == "src":
+            parts = parts[1:]
+        return snapshots.joinpath(*parts)
+
     check(
         "captured_source_hashes",
-        all(sha(snapshots / Path(name).name) == digest for name, digest in manifest.items()),
+        all(sha(snapshot_path(name)) == digest for name, digest in manifest.items()),
     )
     check("controller_identity", sha(trial / "experiment.py") in manifest.values())
     return {
