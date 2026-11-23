@@ -232,13 +232,19 @@ class RosTransport:
         return frame
 
     def query(self, arm, payload, *, timeout_s=2.0):
-        arm_name(arm)
+        if arm != "body":
+            arm_name(arm)
         command = payload.get("command")
-        allowed = set(READ_COMMANDS)
+        allowed = {"get_joint_drive_min_pos", "get_joint_drive_max_pos"} if arm == "body" else set(READ_COMMANDS)
         if self.allow_motion:
             allowed.add("movej")
         if self.allow_stop:
-            allowed.add("set_arm_stop")
+            allowed.add("set_stop_teach" if arm == "body" else "set_arm_stop")
+        if arm == "body":
+            if payload.get("device") != 2:
+                raise ValueError("body inner device must equal 2")
+            if command == "set_stop_teach" and (payload.get("v") != 5 or payload.get("r") != 0):
+                raise ValueError("invalid body stop deceleration fields")
         if command not in allowed:
             raise ValueError("command not allowed by transport policy")
         if type(timeout_s) not in (int, float) or not 0 < timeout_s <= 2:
@@ -247,7 +253,12 @@ class RosTransport:
         if not self.client.wait_for_service(timeout_sec=min(1, timeout_s)):
             raise RuntimeError("/robot/command unavailable")
         request = self.request_type()
-        request.data = json.dumps({"device": ARMS[arm], "payload": payload}, allow_nan=False)
+        if arm == "body" and command == "movej":
+            from .control import vector
+            vector(payload.get("joint"), 5, integers=True)
+            if payload.get("device") != 2 or payload.get("v") != 1 or payload.get("r") != 0 or payload.get("trajectory_connect") != 0:
+                raise ValueError("invalid body commissioning payload")
+        request.data = json.dumps({"device": 2 if arm == "body" else ARMS[arm], "payload": payload}, allow_nan=False)
         self._query_audit(command, {"event": "query_send", "arm": arm, "payload": payload})
         future = self.client.call_async(request)
         complete = threading.Event()

@@ -141,10 +141,12 @@ def body_tilt_deg(model, data):
 class LifecycleMotion:
     """Execute planned empty-hand configuration segments through position servos."""
 
-    def __init__(self, rollout, *, body_speed=0.15, arm_speed=0.4):
+    def __init__(self, rollout, *, body_speed=0.15, arm_speed=0.4,
+                 joint_target_margin_deg=0.1):
         self.rollout = rollout
         self.body_speed, self.arm_speed = body_speed, arm_speed
-        if not np.isfinite([body_speed, arm_speed]).all() or min(body_speed, arm_speed) <= 0:
+        if (not np.isfinite([body_speed, arm_speed, joint_target_margin_deg]).all()
+                or min(body_speed, arm_speed) <= 0 or joint_target_margin_deg < 0):
             raise ValueError("positive finite speeds required")
         m = rollout.adapter.model
         self.names = [*BODY_JOINTS, *(f"{s}_joint_{i}" for s in ["l", "r"] for i in range(1, 8))]
@@ -152,6 +154,14 @@ class LifecycleMotion:
         self.qids = m.jnt_qposadr[self.jids]
         self.vids = m.jnt_dofadr[self.jids]
         self.aids = np.array([m.actuator(n + "_servo").id for n in self.names])
+        self.joint_target_margin_rad = np.deg2rad(joint_target_margin_deg)
+        self.arm_target_indices = {
+            side: np.array([self.names.index(f"{side[0]}_joint_{i}") for i in range(1, 8)])
+            for side in ("left", "right")
+        }
+        if any(np.any(m.jnt_range[self.jids[idx], 1] - m.jnt_range[self.jids[idx], 0]
+                      <= 2 * self.joint_target_margin_rad) for idx in self.arm_target_indices.values()):
+            raise ValueError("joint target margin consumes an arm range")
 
     def arm_target(self, arm, joint_positions):
         """Retain other servos' references when composing a single-arm move.
@@ -182,6 +192,16 @@ class LifecycleMotion:
             or np.any(target > limits[:, 1])
         ):
             raise ValueError("lifecycle target outside declared simulation envelope")
+        target = target.copy()
+        for indices in self.arm_target_indices.values():
+            target[indices] = np.clip(
+                target[indices],
+                limits[indices, 0] + self.joint_target_margin_rad,
+                limits[indices, 1] - self.joint_target_margin_rad,
+            )
+        e.parameters["lifecycle_joint_target_margin_deg"] = float(
+            np.rad2deg(self.joint_target_margin_rad)
+        )
         start = d.qpos[self.qids].copy()
         speeds = np.array([self.body_speed] * len(BODY_JOINTS) + [self.arm_speed] * 14)
         duration = max(0.2, 1.875 * float(np.max(np.abs(target - start) / speeds)))

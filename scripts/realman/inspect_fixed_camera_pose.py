@@ -27,14 +27,17 @@ def stamp(header):
 
 
 def inspect(root, board, calibration, *, robust_corners=False):
-    if calibration["status"] != "validated_local_geometry" or calibration["arm"] != "left":
-        raise ValueError("validated left reference required")
+    arm = calibration.get("arm")
+    if calibration["status"] != "validated_local_geometry" or arm not in ("left", "right"):
+        raise ValueError("validated left or right wrist reference required")
+    if calibration["parent_frame"] != f"{arm}_controller_Arm_Tip":
+        raise ValueError("unexpected wrist calibration parent frame")
     samples, detections, ys = [], [], []
-    for name in ["left_before", "left_after"]:
+    for name in [f"{arm}_before", f"{arm}_after"]:
         receipt = payload(root / (name + ".json"))
         folder = root / Path(receipt["path"]).name
         sample = json.loads((folder / "sample.json").read_text())
-        if not sample["timing_stationarity_passed"] or sample["arm"] != "left":
+        if not sample["timing_stationarity_passed"] or sample["arm"] != arm:
             raise ValueError("invalid wrist bracket")
         for side in ["before", "after"]:
             tool, work = sample["tool_frame_" + side], sample["work_frame_" + side]
@@ -69,7 +72,7 @@ def inspect(root, board, calibration, *, robust_corners=False):
             raise ValueError("chassis not stationary")
     y = mean_transform(ys)
     result = {"sample": root.name, "acquisition_passed": True, "qualified_extrinsics": False,
-              "parent_frame": "left_controller_base", "Y": y.tolist(), "fixed_context_millidegrees": fixed_context,
+              "reference_arm": arm, "parent_frame": f"{arm}_controller_base", "Y": y.tolist(), "fixed_context_millidegrees": fixed_context,
               "reference_pnp_rms_px": [d["reprojection_rms_px"] for d in detections],
               "corner_processing": "bounded_single_image_PnP_rejection_v1" if robust_corners else "all_measured_corners",
               "reference_corner_motion_rms_px": corner_stability["motion_rms_px"],
@@ -109,7 +112,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--pose", required=True, type=Path)
     p.add_argument("--board", type=Path, default=Path("configs/realman/calibration_board.json"))
-    p.add_argument("--reference", type=Path, default=Path("configs/realman/calibration/left_wrist_20261027.json"))
+    p.add_argument("--reference", type=Path, default=Path("configs/realman/calibration/left_wrist_20261027.json"),
+                   help="validated wrist calibration matching the selected capture --arm")
     p.add_argument("--robust-corners", action="store_true", help="Use bounded single-image corner rejection uniformly")
     args = p.parse_args()
     result = inspect(args.pose, json.loads(args.board.read_text()), json.loads(args.reference.read_text()), robust_corners=args.robust_corners)

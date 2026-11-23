@@ -17,7 +17,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trial", type=Path)
     parser.add_argument("video", type=Path)
+    parser.add_argument("--audit", type=Path, help="alternate passing audit JSON; defaults to trial/audit.json")
     parser.add_argument("--playback-speed", type=float, default=4)
+    parser.add_argument(
+        "--start-time-s",
+        type=float,
+        default=0.0,
+        help="skip trace history before this simulation time (useful for resumed segments)",
+    )
     parser.add_argument(
         "--font",
         type=Path,
@@ -29,7 +36,9 @@ def main():
     if not np.isfinite(args.playback_speed) or args.playback_speed <= 0:
         raise ValueError("positive finite playback speed required")
     sha = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
-    audit_path = args.trial / "audit.json"
+    audit_path = args.audit or args.trial / "audit.json"
+    if not audit_path.is_absolute():
+        audit_path = args.trial / audit_path
     audit = json.loads(audit_path.read_text())
     if not audit["passed"]:
         raise ValueError("complete continuous session audit must pass first")
@@ -41,6 +50,8 @@ def main():
         raise ValueError("model identity changed")
     trace = json.loads((args.trial / "trace.json").read_text())
     times = np.array([row["time_s"] for row in trace])
+    if not np.isfinite(args.start_time_s) or not times[0] <= args.start_time_s <= times[-1]:
+        raise ValueError("start time must fall within the recorded trace")
     m = mj.MjModel.from_xml_path(str(model))
     d = mj.MjData(m)
     m.vis.global_.offwidth = 1280
@@ -58,7 +69,9 @@ def main():
     font = ImageFont.truetype(str(args.font), 25)
     small = ImageFont.truetype(str(args.font), 20)
     fps = 20
-    samples = np.r_[np.arange(0, times[-1], args.playback_speed / fps), times[-1]]
+    samples = np.r_[
+        np.arange(args.start_time_s, times[-1], args.playback_speed / fps), times[-1]
+    ]
     indices = np.maximum(0, np.searchsorted(times, samples, side="right") - 1)
     args.video.parent.mkdir(parents=True, exist_ok=True)
     with (
@@ -79,7 +92,7 @@ def main():
             draw.rectangle([0, 0, 1279, 92], fill="black")
             draw.text(
                 (15, 8),
-                f"准备 → 咖啡服务 → 退出｜单次连续仿真｜播放 {args.playback_speed:g} 倍速",
+                f"准备 → 咖啡服务 → 退出｜仿真回放｜播放 {args.playback_speed:g} 倍速",
                 font=font,
                 fill="white",
             )
@@ -116,12 +129,16 @@ def main():
         "source_audit_sha256": sha(audit_path),
         "source_trace_sha256": audit["trace_sha256"],
         "simulation_seconds": float(times[-1]),
+        "video_start_time_s": float(samples[0]),
+        "video_end_time_s": float(samples[-1]),
+        "video_simulation_seconds": float(samples[-1] - samples[0]),
         "frames": len(indices),
         "fps": fps,
         "playback_speed": args.playback_speed,
         "uniform_simulation_sampling": True,
         "maximum_sample_age_s": float(np.max(samples - times[indices])),
         "continuous_run": True,
+        "verification_scope": audit.get("verification_scope", "complete continuous session"),
         "video_versioned": False,
         "font_sha256": sha(args.font),
         "camera_layout": "whole robot with synchronized table inset during coffee actions",

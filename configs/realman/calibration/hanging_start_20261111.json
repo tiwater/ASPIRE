@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "simulation_only": true,
+  "mapping": "configs/realman/controller_urdf_candidate.json",
+  "body_urdf_deg": {
+    "xt_joint_1": 0,
+    "xt_joint_2": 0,
+    "dt_joint": 0,
+    "yb_joint": 0,
+    "xb_joint": 0
+  },
+  "controller_arm_deg": {
+    "left": [
+      0,
+      -90,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "right": [
+      0,
+      90,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "urdf_arm_deg": {
+    "left": [
+      0,
+      -90,
+      0,
+      0,
+      0,
+      0,
+      180
+    ],
+    "right": [
+      0,
+      -90,
+      0,
+      0,
+      0,
+      0,
+      180
+    ]
+  },
+  "camera_requirement": "camera CAD housings outside wrists laterally; optical axes not newly calibrated",
+  "hardware_limits_qualified": false
+}

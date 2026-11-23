@@ -14,7 +14,7 @@ ROS_CONTEXT_DEADLINE_S = 0.75
 CONTROLLER_DEADLINE_S = 0.2
 FEEDBACK_POLL_S = 0.05
 READ_COMMANDS = frozenset(
-    {"get_current_arm_state", "get_current_tool_frame", "get_current_work_frame",
+    {"get_current_arm_state", "get_current_tool_frame", "get_current_work_frame", "get_force_data",
      "get_joint_min_pos", "get_joint_max_pos",
      "get_joint_drive_min_pos", "get_joint_drive_max_pos"}
 )
@@ -271,7 +271,7 @@ class ArmControl:
         if any(abs(x) > 0.001 for x in velocity):
             raise ValueError("chassis motion detected")
 
-    def move(self, arm, target_deg, expected_start_deg, speed_percent=1):
+    def move(self, arm, target_deg, expected_start_deg, speed_percent=1, *, request_cancel=None):
         arm_name(arm)
         if not self.lock.acquire(blocking=False):
             raise RuntimeError("another motion/capture owns the session")
@@ -280,6 +280,8 @@ class ArmControl:
             reasons = self.blockers(arm)
             if reasons:
                 raise ValueError("motion unavailable: " + ", ".join(reasons))
+            if request_cancel is not None and request_cancel.is_set():
+                raise RuntimeError("request cancelled before preflight")
             self.cancel.clear()
             plan = self.preview(arm, target_deg, expected_start_deg, speed_percent)
             before = self.transport.snapshot()
@@ -288,7 +290,7 @@ class ArmControl:
             self.transport.audit({"event": "motion_intent", **plan})
             with self.dispatch_lock:
                 # A concurrent Stop during preflight must not be followed by a new MoveJ.
-                if self.cancel.is_set() or self.fault:
+                if self.cancel.is_set() or self.fault or (request_cancel is not None and request_cancel.is_set()):
                     raise RuntimeError("stopped during preflight; target not dispatched")
                 self.active_arm = arm
                 # Set before transmission: timeout is an unknown outcome, not a safe retry.
@@ -302,7 +304,7 @@ class ArmControl:
             ros_target_samples = 0
             feedback_samples = 0
             while time.monotonic() < deadline:
-                if self.cancel.is_set():
+                if self.cancel.is_set() or (request_cancel is not None and request_cancel.is_set()):
                     raise RuntimeError("cancelled")
                 # A short poll timeout means no NEW whole-body sample this cycle;
                 # it is not permission to use a sample beyond its age deadline.

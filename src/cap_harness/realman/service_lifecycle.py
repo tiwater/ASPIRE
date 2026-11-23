@@ -42,10 +42,14 @@ class ServiceLifecycle:
             if bad:
                 raise RuntimeError("lifecycle robot contact: " + json.dumps(bad[:4]))
 
-    def pose_evidence(self, *, standing=False):
+    def pose_evidence(self, *, standing=False, final=False):
         a = self.rollout.adapter
         m, d = a.model, a.data
-        target = np.asarray(self.points[0 if standing else -1]["qpos"])
+        if standing and final:
+            index = int(self.plan.get("exit_standing_waypoint_index", 0))
+        else:
+            index = 0 if standing else -1
+        target = np.asarray(self.points[index]["qpos"])
         body = np.array([m.jnt_qposadr[m.joint(n).id] for n in BODY_JOINTS])
         body_ok = bool(np.max(np.abs(d.qpos[body] - target[body])) < 0.002)
         arms_ok = all(
@@ -75,6 +79,82 @@ class ServiceLifecycle:
             raise RuntimeError("preparation final pose not verified")
         e.save_checkpoint(e.output / "prepared_work_pose.npz")
         e.parameters["preparation_completed"] = True
+
+    def _sample_clearance_egress(self, arm, candidate, obstacle_body, clearance_m):
+        """Sample a short, contact-free retreat from a sub-clearance start."""
+        a = self.rollout.adapter
+        m, mj = a.model, a.mj
+        qadr = a.qadr[arm]
+        start = a.data.qpos[qadr].copy()
+        candidate = np.asarray(candidate, dtype=float)
+        limits = m.jnt_range[a.joint_ids[arm]]
+        if (candidate.shape != (7,) or not np.isfinite(candidate).all()
+                or np.any(candidate < limits[:, 0]) or np.any(candidate > limits[:, 1])):
+            return {"passed": False, "reason": "candidate_outside_joint_limits"}
+
+        root = m.body("base_link").id
+        robot = {root}
+        for body in range(root + 1, m.nbody):
+            if int(m.body_parentid[body]) in robot:
+                robot.add(body)
+        arm_root = int(m.jnt_bodyid[a.joint_ids[arm][0]])
+        moving_bodies = {arm_root}
+        for body in range(arm_root + 1, m.nbody):
+            if int(m.body_parentid[body]) in moving_bodies:
+                moving_bodies.add(body)
+        active = [g for g in range(m.ngeom) if m.geom_contype[g] or m.geom_conaffinity[g]]
+        obstacle_id = m.body(obstacle_body).id
+        obstacle_geoms = [g for g in active if int(m.geom_bodyid[g]) == obstacle_id]
+        moving_geoms = [g for g in active if int(m.geom_bodyid[g]) in moving_bodies]
+        pairs = [(g, h) for g in moving_geoms for h in obstacle_geoms
+                 if (m.geom_contype[g] & m.geom_conaffinity[h]) or
+                    (m.geom_contype[h] & m.geom_conaffinity[g])]
+        if not pairs:
+            return {"passed": False, "reason": "no_moving_obstacle_geometry_pairs"}
+        pair_ids = np.asarray(pairs, dtype=int)
+        bounds = m.geom_rbound[pair_ids[:, 0]] + m.geom_rbound[pair_ids[:, 1]] + clearance_m
+        data = mj.MjData(m)
+        mj.mj_setState(m, data, self._integration_state(), mj.mjtState.mjSTATE_INTEGRATION)
+        count = max(1, int(np.ceil(np.max(np.abs(candidate - start)) / np.deg2rad(0.1))))
+        clearances = []
+        max_contacts = 0
+        for index in range(count + 1):
+            fraction = index / count
+            data.qpos[qadr] = start + (candidate - start) * fraction
+            mj.mj_forward(m, data)
+            contacts = robot_contacts(m, data)
+            max_contacts = max(max_contacts, len(contacts))
+            if contacts:
+                return {
+                    "passed": False, "reason": "robot_contact",
+                    "samples": index + 1, "max_contacts": max_contacts,
+                }
+            offsets = data.geom_xpos[pair_ids[:, 0]] - data.geom_xpos[pair_ids[:, 1]]
+            near = np.flatnonzero(np.linalg.norm(offsets, axis=1) <= bounds)
+            distances = [
+                mj.mj_geomDistance(m, data, int(pair_ids[k, 0]), int(pair_ids[k, 1]), 0.1, None)
+                for k in near
+            ]
+            clearances.append(min(distances, default=float("inf")))
+        monotonic = all(after + 1e-4 >= before for before, after in zip(clearances, clearances[1:]))
+        passed = monotonic and clearances[-1] >= clearance_m
+        return {
+            "passed": bool(passed),
+            "reason": "sampled_clearance_egress" if passed else "clearance_did_not_recover_monotonically",
+            "samples": count + 1,
+            "maximum_joint_step_deg": float(np.rad2deg(np.max(np.abs(candidate - start)) / count)),
+            "start_clearance_m": float(clearances[0]),
+            "minimum_sampled_clearance_m": float(min(clearances)),
+            "end_clearance_m": float(clearances[-1]),
+            "clearance_monotonic": bool(monotonic),
+            "max_robot_contacts": max_contacts,
+        }
+
+    def _integration_state(self):
+        a = self.rollout.adapter
+        state = np.empty(a.mj.mj_stateSize(a.model, a.mj.mjtState.mjSTATE_INTEGRATION))
+        a.mj.mj_getState(a.model, a.data, state, a.mj.mjtState.mjSTATE_INTEGRATION)
+        return state
 
     def exit(self, *, transport_timestep=0.001, timestep_ramp_hold_s=0.1):
         e = self.rollout
@@ -150,18 +230,55 @@ class ServiceLifecycle:
                 a, arm, work[a.qadr[arm]], seed=52, iterations=3000,
                 resolution_rad=0.005, obstacle_body="pot", clearance_m=0.005,
             )
+            if not route["found"] and route["reason"] == "start_or_goal_collision":
+                current = a.data.qpos[a.qadr[arm]].copy()
+                egress_candidates = []
+                for joint_index, delta_deg in ((2, 0.5), (3, 0.5), (1, -0.5), (1, 0.5),
+                                               (2, -0.5), (3, -0.5)):
+                    candidate = current.copy()
+                    candidate[joint_index] += np.deg2rad(delta_deg)
+                    sampled = self._sample_clearance_egress(arm, candidate, "pot", 0.005)
+                    sampled.update({"joint_index_1based": joint_index + 1,
+                                    "delta_deg": delta_deg})
+                    egress_candidates.append((candidate, sampled))
+                    if sampled["passed"]:
+                        a.data.qpos[a.qadr[arm]] = candidate
+                        mj = a.mj
+                        mj.mj_forward(a.model, a.data)
+                        candidate_route = plan_joint_path(
+                            a, arm, work[a.qadr[arm]], seed=52, iterations=3000,
+                            resolution_rad=0.005, obstacle_body="pot", clearance_m=0.005,
+                        )
+                        sampled["rejoin_plan"] = candidate_route
+                        if candidate_route["found"]:
+                            route = candidate_route
+                            e.parameters.setdefault("exit_clearance_egress", []).append(sampled)
+                            self.motion.move(
+                                self.motion.arm_target(arm, candidate),
+                                "exit_clearance_egress_" + arm,
+                            )
+                            break
+                        a.data.qpos[a.qadr[arm]] = current
+                        mj.mj_forward(a.model, a.data)
+                else:
+                    e.parameters.setdefault("exit_clearance_egress_attempts", []).append(
+                        {"arm": arm, "attempts": [sampled for _, sampled in egress_candidates]}
+                    )
             e.parameters.setdefault("exit_rejoin_plans", []).append(route)
             if not route["found"]:
                 raise RuntimeError("cannot rejoin empty-hand working pose")
             for q in route["waypoints_urdf_rad"][1:]:
                 target = self.motion.arm_target(arm, q)
                 self.motion.move(target, "exit_rejoin_" + arm)
+        # Return along the complete preparation path to its initial hanging
+        # posture. The lateral controller-zero T-pose is an intermediate
+        # configuration, not the terminal pose for this service contract.
         for i, point in enumerate(reversed(self.points[:-1])):
-            self.motion.move(point["qpos"], f"exit_lateral_route_{i:02d}")
+            self.motion.move(point["qpos"], f"exit_hanging_route_{i:02d}")
         e.stage = "standing_final_hold"
         e.hold(2)
-        if not all(self.pose_evidence(standing=True).values()):
-            raise RuntimeError("standing/hanging final pose not verified")
+        if not all(self.pose_evidence(standing=True, final=True).values()):
+            raise RuntimeError("standing hanging final pose not verified")
         e.parameters["exit_completed"] = True
 
     def diagnostics(self):

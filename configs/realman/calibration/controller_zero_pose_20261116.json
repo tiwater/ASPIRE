@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "simulation_only": true,
+  "mapping": "configs/realman/controller_urdf_candidate.json",
+  "body_controller_deg": {
+    "xt_joint_1": 0,
+    "xt_joint_2": 0,
+    "dt_joint": 0,
+    "yb_joint": 0,
+    "xb_joint": 0
+  },
+  "controller_arm_deg": {
+    "left": [0, 0, 0, 0, 0, 0, 0],
+    "right": [0, 0, 0, 0, 0, 0, 0]
+  },
+  "urdf_arm_deg": {
+    "left": [0, 0, 0, 0, 0, 0, 180],
+    "right": [0, 0, 0, 0, 0, 0, 180]
+  },
+  "camera_requirement": "At controller zero, both arms extend laterally and camera housings sit above the forearms, matching the supplied zero-pose photos. Optical-axis extrinsics remain uncalibrated.",
+  "hardware_limits_qualified": false
+}

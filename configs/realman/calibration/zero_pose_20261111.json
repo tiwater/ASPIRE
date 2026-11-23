@@ -1,0 +1,212 @@
+{
+  "schema_version": 1,
+  "status": "coarse_photo_and_readback_reference_not_metric_calibration",
+  "date": "2026-11-11",
+  "physical_motion_allowed": false,
+  "source_sample": "/home/realman/aspire-control/artifacts/joint_calibration_aa79a4b8a0334d099ffd111a6029d8f0",
+  "photo_pairing": "operator reported robot held at zero; external photos and readback are not hardware synchronized",
+  "photos": [
+    {
+      "path": "tmp/calibrate/Cal_1111_02/front.jpg",
+      "sha256": "cf3719338695a0af8e33b0475619fc462a6075ae90fb66ff11d21ea87cdd91c8"
+    },
+    {
+      "path": "tmp/calibrate/Cal_1111_02/left.jpg",
+      "sha256": "125ae8ac0256cbbac5c10af0558d49283f4c0da086f7528bafea22ad9595b09d"
+    },
+    {
+      "path": "tmp/calibrate/Cal_1111_02/right.jpg",
+      "sha256": "90fa1f641e43d49329328bacc80d381f7287f24c86047057cad9fb50ab7d2422"
+    }
+  ],
+  "urdf": "ref/realman_robot/LSRX_V0.0.13.SLDASM/urdf/LSRX_V0.0.13.SLDASM.urdf",
+  "mapping": "configs/realman/controller_urdf_candidate.json",
+  "controller_arm_deg": {
+    "left": [
+      0.001,
+      0.0,
+      -0.001,
+      0.0,
+      0.0,
+      0.0,
+      -0.002
+    ],
+    "right": [
+      0.0,
+      -0.001,
+      0.002,
+      0.001,
+      0.0,
+      -0.001,
+      0.0
+    ]
+  },
+  "controller_body_deg": [
+    -0.003,
+    0.0,
+    -0.004,
+    -0.004,
+    -0.001
+  ],
+  "controller_head_deg": [
+    0.463,
+    21.702
+  ],
+  "body_joint_order": [
+    "xt_joint_1",
+    "xt_joint_2",
+    "dt_joint",
+    "yb_joint",
+    "xb_joint"
+  ],
+  "controller_frames": {
+    "left": {
+      "tool": {
+        "command": "get_current_tool_frame",
+        "payload": 0,
+        "pose": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "state": "current_tool_frame",
+        "tool_name": "Arm_Tip"
+      },
+      "work": {
+        "command": "get_current_work_frame",
+        "frame_name": "World",
+        "pose": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "state": "current_work_frame"
+      },
+      "zero_pose_raw": [
+        -867700,
+        0,
+        -28,
+        0,
+        -1571,
+        0
+      ]
+    },
+    "right": {
+      "tool": {
+        "command": "get_current_tool_frame",
+        "payload": 0,
+        "pose": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "state": "current_tool_frame",
+        "tool_name": "Arm_Tip"
+      },
+      "work": {
+        "command": "get_current_work_frame",
+        "frame_name": "World",
+        "pose": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "state": "current_work_frame"
+      },
+      "zero_pose_raw": [
+        867700,
+        0,
+        8,
+        0,
+        1571,
+        0
+      ]
+    }
+  },
+  "simulation_reference": {
+    "arm_controller_deg": {
+      "left": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "right": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "body_urdf_deg": {
+      "xt_joint_1": 0,
+      "xt_joint_2": 0,
+      "dt_joint": 0,
+      "yb_joint": 0,
+      "xb_joint": 0
+    },
+    "manual_camera_bracket_rad": {
+      "l_camera_rojoint": 0,
+      "r_camera_rojoint": 0
+    },
+    "head": "not calibrated here; render at vendor zero, not the measured tilted head"
+  },
+  "observations": [
+    "Real controller zero is an upright body and horizontally outstretched arms.",
+    "Both wrist cameras are above the wrist and look outward along the grippers.",
+    "Vendor URDF all-zero places cameras below the wrist. Existing effective J7 offset +180deg places them above. This is a coordinate/assembly convention; it is not a command to change encoder zeros.",
+    "No metric camera extrinsics are solved from these photographs. Retain existing hand-eye calibrations separately from CAD camera link frames.",
+    "Body zero is supported coarsely; body joint signs and controller limits remain unresolved."
+  ],
+  "v58_initial_comparison": {
+    "source": "artifacts/realman/coffee_service_20261102/v58_reproduction/initial_standing.npz",
+    "startup_pose_measured": false,
+    "left_urdf_deg": [
+      0,
+      -90,
+      0,
+      0,
+      0,
+      0,
+      90
+    ],
+    "right_urdf_deg": [
+      0,
+      -90,
+      0,
+      0,
+      0,
+      0,
+      90
+    ],
+    "interpretation": "Synthetic hanging task start, not a physical controller-zero reference; no v58 checkpoint changed."
+  }
+}

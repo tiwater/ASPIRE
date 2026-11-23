@@ -24,6 +24,9 @@ ROOT = Path(__file__).resolve().parents[2]
 MODULES = [
     "__init__",
     "control",
+    "joint_calibration",
+    "gripper_preview",
+    "wrist_wrench",
     "ros_transport",
     "handeye_capture",
     "rgbd_capture",
@@ -71,6 +74,42 @@ def build_archive(repo=ROOT):
         paths += [str(p.relative_to(repo)) for p in sorted(repo.glob(pattern)) if p.is_file()]
     paths += ["scripts/realman/release.py", "scripts/realman/aspire-realman-mcp.service"]
     files = {name: (repo / name).read_bytes() for name in sorted(set(paths))}
+    # Some development checkouts retain only calibration profiles. Build an
+    # honest evidence index rather than silently omitting the packaged manifest
+    # or inventing the missing historical captures/qualification reports.
+    evidence_index = "assets/realman/calibration/manifest.json"
+    if evidence_index not in files:
+        profiles, evidence, unavailable = [], {}, []
+        for name in sorted(files):
+            if not name.startswith("configs/realman/calibration/") or not name.endswith(".json"):
+                continue
+            profiles.append({"path": name, "sha256": digest(files[name])})
+            profile = json.loads(files[name])
+            if not isinstance(profile, dict):
+                continue
+            for key, source in profile.items():
+                expected = profile.get(key + "_sha256")
+                if not isinstance(source, str) or not isinstance(expected, str):
+                    continue
+                relative = PurePosixPath(source)
+                if relative.is_absolute() or ".." in relative.parts:
+                    continue
+                path = repo / source
+                if not path.is_file():
+                    unavailable.append({"profile":name,"field":key,"source":source,"sha256":expected})
+                    continue
+                content = path.read_bytes()
+                if digest(content) != expected:
+                    raise ValueError("calibration evidence digest mismatch: " + source)
+                stored = "assets/realman/calibration/evidence/" + expected + path.suffix
+                evidence[stored] = {"source":source,"stored":stored,"sha256":expected}
+                files[stored] = content
+        files[evidence_index] = (json.dumps({
+            "schema_version":1,"profiles":profiles,"evidence":list(evidence.values()),
+            "unavailable_evidence":unavailable,"historical_evidence_complete":not unavailable,
+            "qualifies_calibration":False,
+            "scope":"File identity inventory only; missing historical evidence is explicit, not reconstructed",
+        },indent=2)+"\n").encode()
     manifest = {
         "schema_version": 1,
         "kind": "realman_control_and_calibration",

@@ -92,3 +92,16 @@ def test_actual_upgrade_and_rollback_keep_policy(bundle, tmp_path):
     release.activate_release(root, first["release"])
     assert (root / "current").resolve().name == first["release"]
     assert (root / "config/control_policy.json").read_bytes() == old_policy
+
+
+def test_generated_evidence_index_does_not_claim_missing_reports_as_present(bundle):
+    files,_=release.verify_archive(bundle[0])
+    index=json.loads(files['assets/realman/calibration/manifest.json'])
+    assert index['profiles']
+    if 'unavailable_evidence' in index:
+        assert index['qualifies_calibration'] is False
+        assert index['historical_evidence_complete'] == (not index['unavailable_evidence'])
+        for item in index['unavailable_evidence']:
+            assert item['profile'] in files
+            assert item['sha256']
+            assert item['source'] not in files

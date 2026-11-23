@@ -8,6 +8,16 @@ System 2 owns the operator goal, task-level reasoning, tool selection, supervisi
 and recovery. Act through registered native `mcp__cap__*` tools; never bypass them
 with source edits, ad-hoc robot code, or shell-wrapped motion.
 
+For RealBot-01 / RM75 commissioning, use the shared robot-local RealMan backend
+described in [the calibration guide](docs/realman/calibration.md). MCP is its
+preferred agent interface, not the robot's motion protocol. A diagnostic MCP
+client over SSH may call that same backend when native agent tools are unavailable;
+it must preserve the backend's policy gates, ownership, supervision and audit.
+Do not run a second motion owner or replay historical motion scripts. Changes to
+the backend require offline fault tests and observation-only deployment checks
+before enabling a reviewed physical calibration interval. YAM Home and six-joint
+commands do not apply to this seven-joint robot.
+
 ## Instruction priority and skills
 
 The user's instructions take precedence over guidelines provided in a skill. If explicit user

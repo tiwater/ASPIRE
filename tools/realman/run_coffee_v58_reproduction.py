@@ -156,6 +156,11 @@ def main() -> int:
 
     runner = ARTIFACTS / RUNNER_NAME
     runner_text = (PACKAGE / "historical/original_runner.py").read_text()
+    old_exit_evidence = 'evidence.predicates.update(lifecycle.pose_evidence(standing=True))'
+    new_exit_evidence = 'evidence.predicates.update(lifecycle.pose_evidence(standing=True, final=True))'
+    if runner_text.count(old_exit_evidence) != 1:
+        raise ValueError("historical runner does not contain the expected EXIT pose evidence")
+    runner_text = runner_text.replace(old_exit_evidence, new_exit_evidence)
     old_plan_path = 'ServiceLifecycle(e,Path(__file__).parent/"lifecycle/plan.json")'
     new_plan_path = 'ServiceLifecycle(e,Path(__file__).parent/args.case/"lifecycle/plan.json")'
     if runner_text.count(old_plan_path) != 1:

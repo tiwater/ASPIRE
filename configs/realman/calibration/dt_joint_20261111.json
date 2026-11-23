@@ -1,0 +1,40 @@
+{
+  "joint": "dt_joint",
+  "controller_to_urdf_sign": -1,
+  "offset_deg": 0,
+  "scope": "coarse local polarity near zero; nominal chest optical mounting, not a new metric extrinsic calibration",
+  "camera_frame_assumption": "xb_camera_link_1 CAD Z forward, Y up; optical X/Y reversed. Robot forward +X; optical right -Y. Historical controller-base camera extrinsics not used outside their qualified frame.",
+  "measured_controller_delta_deg": 0.098,
+  "measured_camera_rotation_deg": [
+    -0.10210535737213665,
+    0.02167281012644286,
+    0.00543058140185856
+  ],
+  "positive_urdf_prediction_camera_deg": [
+    0.098,
+    1.1696199564426025e-16,
+    -3.372857548811226e-16
+  ],
+  "mapping_rotation_residual_deg": {
+    "-1": 0.02271686317016534,
+    "1": 0.20134884147213158
+  },
+  "controller_drive_limits_deg": [
+    -85,
+    10
+  ],
+  "mapped_urdf_limits_deg": [
+    -10,
+    85
+  ],
+  "vendor_urdf_limits_deg": [
+    -80.21409131831524,
+    9.740282517223996
+  ],
+  "vendor_urdf_sha256": "52331775bbe450c355ead701c828f70eac9a7ece58ca72091e1995aa9b9b7e0b",
+  "reference_controller_deg": -58.376,
+  "reference_mapped_urdf_deg": 58.376,
+  "reference_within_mapped_driver_limits": true,
+  "other_body_joints_verified": false,
+  "physical_motion_allowed": false
+}

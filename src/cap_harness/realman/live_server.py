@@ -9,6 +9,7 @@ import fcntl
 import json
 from pathlib import Path
 import time
+import threading
 from typing import Literal
 import uuid
 
@@ -23,6 +24,9 @@ from .control import (
     max_delta,
     state_joints,
 )
+from .joint_calibration import JointCalibration, BODY_NAMES
+from .gripper_preview import gripper_state, preview_gripper_step
+from .wrist_wrench import WristWrenchObservation
 from .handeye_capture import capture_pair
 from .rgbd_capture import capture_rgbd
 from .ros_transport import CAMERAS, RosTransport, frame_png
@@ -30,6 +34,9 @@ from .ros_transport import CAMERAS, RosTransport, frame_png
 
 def build_server(control, *, shared=False, port=8232):
     from mcp.server.fastmcp import FastMCP, Image
+
+    calibration = JointCalibration(control)
+    wrench_observation = WristWrenchObservation(control)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -40,7 +47,7 @@ def build_server(control, *, shared=False, port=8232):
             # merely by disconnecting. Request cancellation and process shutdown
             # still retain their existing stop paths.
             if not shared and control.active_arm is not None:
-                await asyncio.to_thread(control.stop, control.active_arm)
+                await asyncio.to_thread(calibration.stop, control.active_arm)
 
     server = FastMCP(
         "ASPIRE RealMan",
@@ -57,9 +64,18 @@ def build_server(control, *, shared=False, port=8232):
             "robot": "RealBot-01 / dual RM75",
             "arms": ["left", "right"],
             "joint_count": 7,
+            "calibration_groups": {"left": 7, "right": 7, "body": 5},
+            "body_joint_order": list(BODY_NAMES),
+            "body_motion_blockers": calibration.blockers(),
+            "calibration_step_max_deg": 0.5,
             "joint_units": "controller_degrees",
             "cameras": list(CAMERAS),
             "rgbd_capture_available": True,
+            "gripper_state_available": True,
+            "gripper_preview_available": True,
+            "gripper_motion_available": False,
+            "wrist_wrench_query_available": True,
+            "wrist_force_compensation_validated": False,
             "motion_blockers": {a: control.blockers(a) for a in ("left", "right")},
             "stop_enabled": control.policy.get("allow_stop") is True,
             "collision_planner_available": False,
@@ -144,6 +160,16 @@ def build_server(control, *, shared=False, port=8232):
         return await asyncio.to_thread(control.read_joint_limits, arm)
 
     @server.tool()
+    async def cap_get_body_drive_limits() -> dict:
+        """Read raw waist driver bounds; no assumed units or policy changes."""
+        def read():
+            with control.lock:
+                return {side: control.transport.query("body", {"command": command, "device": 2})
+                        for side, command in [("min", "get_joint_drive_min_pos"),
+                                              ("max", "get_joint_drive_max_pos")]}
+        return await asyncio.to_thread(read)
+
+    @server.tool()
     async def cap_get_robot_state() -> dict:
         """Read fresh ROS state and both controller arm states; preserve raw pose units."""
 
@@ -156,6 +182,29 @@ def build_server(control, *, shared=False, port=8232):
             }
 
         return await asyncio.to_thread(read)
+
+    @server.tool()
+    async def cap_get_wrist_wrench(arm: Literal["left", "right"] = "left") -> dict:
+        """Read six-axis force/torque with stationary endpoint and tool-frame brackets. Never zeros sensors."""
+        return await asyncio.to_thread(wrench_observation.capture, arm)
+
+    @server.tool()
+    async def cap_get_gripper_state(arm: Literal["left", "right"] = "left") -> dict:
+        """Read native single-DOF gripper position/bounds. No aperture or grasp inference."""
+        def read():
+            with control.lock:
+                state = control.transport.next_state(time.monotonic(), timeout=2)
+                return gripper_state(state, arm)
+        return await asyncio.to_thread(read)
+
+    @server.tool()
+    async def cap_preview_gripper_step(
+        arm: Literal["left", "right"],
+        delta_native: StrictInt,
+        expected_start_native: StrictInt,
+    ) -> dict:
+        """Read-only native increment preview (1..5 units). Never dispatches gripper motion."""
+        return await asyncio.to_thread(preview_gripper_step, control, arm, delta_native, expected_start_native)
 
     @server.tool()
     async def cap_observe(camera: str = "left_arm_depth_cam") -> list:
@@ -243,6 +292,43 @@ def build_server(control, *, shared=False, port=8232):
         """Read-only stationary pose/image bracket, archived on robot. Does not qualify hand-eye."""
         return await asyncio.to_thread(capture_pair, control, arm)
 
+    @server.tool()
+    async def cap_capture_joint_calibration() -> dict:
+        """Archive all four RGB cameras and whole-body measured state bracket. No motion."""
+        return await asyncio.to_thread(calibration.capture)
+
+    @server.tool()
+    async def cap_preview_calibration_step(
+        group: Literal["left", "right", "body"], joint_index: StrictInt,
+        delta_deg: StrictFloat, expected_start_deg: list[StrictFloat],
+    ) -> dict:
+        """Preview one controller-coordinate joint step, zero-based index, 0.05..0.5 degrees."""
+        return await asyncio.to_thread(calibration.preview, group, joint_index, delta_deg, expected_start_deg)
+
+    @server.tool()
+    async def cap_calibration_step(
+        group: Literal["left", "right", "body"], joint_index: StrictInt,
+        delta_deg: StrictFloat, expected_start_deg: list[StrictFloat],
+    ) -> dict:
+        """Execute one gated calibration step. Measured completion; no automatic return or replay.
+
+        Capture cap_capture_joint_calibration before and after for direction evidence.
+        """
+        request_cancel = threading.Event()
+        try:
+            return await asyncio.to_thread(calibration.step, group, joint_index, delta_deg, expected_start_deg,
+                                           request_cancel=request_cancel)
+        except asyncio.CancelledError:
+            request_cancel.set()
+            if control.active_arm == group:
+                await asyncio.shield(asyncio.to_thread(calibration.stop, group))
+            raise
+
+    @server.tool()
+    async def cap_stop_calibration(group: Literal["left", "right", "body"]) -> dict:
+        """Stop a calibration group and measure stationarity; latches further motion off."""
+        return await asyncio.to_thread(calibration.stop, group)
+
     return server
 
 
@@ -274,7 +360,7 @@ def main():
         finally:
             try:
                 if control.active_arm is not None:
-                    control.stop(control.active_arm)
+                    JointCalibration(control).stop(control.active_arm)
             finally:
                 transport.close()
 

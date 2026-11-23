@@ -18,22 +18,45 @@ def plan_joint_path(
     if not np.isfinite(clearance_m) or clearance_m < 0 or (clearance_m and obstacle_body is None):
         raise ValueError("clearance requires an obstacle body and a nonnegative finite distance")
     pairs = []
+    static_pairs = []
     if clearance_m:
         root = m.body("base_link").id
         robot = {root}
         for body in range(root + 1, m.nbody):
             if int(m.body_parentid[body]) in robot:
                 robot.add(body)
+        # During this single-arm plan, only the selected arm's subtree moves.
+        # Check the rest of the robot against the obstacle once, then keep the
+        # repeated RRT checks focused on the moving geoms. This is equivalent
+        # for a fixed obstacle and fixed other joints, while avoiding millions
+        # of redundant robot/obstacle geom-pair checks on every RRT edge.
+        arm_root = int(m.jnt_bodyid[adapter.joint_ids[arm][0]])
+        moving_bodies = {arm_root}
+        for body in range(arm_root + 1, m.nbody):
+            if int(m.body_parentid[body]) in moving_bodies:
+                moving_bodies.add(body)
         obstacle = m.body(obstacle_body).id
         active = [g for g in range(m.ngeom) if m.geom_contype[g] or m.geom_conaffinity[g]]
-        pairs = [(g, h) for g in active if int(m.geom_bodyid[g]) in robot
-                 for h in active if int(m.geom_bodyid[h]) == obstacle
-                 if (m.geom_contype[g] & m.geom_conaffinity[h]) or
-                    (m.geom_contype[h] & m.geom_conaffinity[g])]
+        obstacle_geoms = [g for g in active if int(m.geom_bodyid[g]) == obstacle]
+        def compatible_pairs(robot_geoms):
+            return [(g, h) for g in robot_geoms for h in obstacle_geoms
+                    if (m.geom_contype[g] & m.geom_conaffinity[h]) or
+                       (m.geom_contype[h] & m.geom_conaffinity[g])]
+        moving_geoms = [g for g in active if int(m.geom_bodyid[g]) in moving_bodies]
+        static_geoms = [g for g in active if int(m.geom_bodyid[g]) in robot
+                        and int(m.geom_bodyid[g]) not in moving_bodies]
+        pairs = compatible_pairs(moving_geoms)
+        static_pairs = compatible_pairs(static_geoms)
         if not pairs:
             raise ValueError("no collision-enabled robot/obstacle geometry pairs")
         pair_ids = np.asarray(pairs, dtype=int)
         sphere_bounds = m.geom_rbound[pair_ids].sum(axis=1) + clearance_m
+        if static_pairs:
+            static_pair_ids = np.asarray(static_pairs, dtype=int)
+            static_sphere_bounds = m.geom_rbound[static_pair_ids].sum(axis=1) + clearance_m
+        else:
+            static_pair_ids = np.empty((0, 2), dtype=int)
+            static_sphere_bounds = np.empty((0,), dtype=float)
     indices = adapter.qadr[arm]
     limits = m.jnt_range[adapter.joint_ids[arm]]
     target = np.asarray(target, dtype=float)
@@ -46,8 +69,19 @@ def plan_joint_path(
         raise ValueError("target outside joint limits")
     data = mj.MjData(m)
     data.qpos[:] = adapter.data.qpos
+    mj.mj_forward(m, data)
     start = data.qpos[indices].copy()
     checks = 0
+
+    def clearance_free(data, ids, bounds):
+        if not len(ids):
+            return True
+        offsets = data.geom_xpos[ids[:, 0]] - data.geom_xpos[ids[:, 1]]
+        near = np.linalg.norm(offsets, axis=1) <= bounds
+        for g, h in ids[near]:
+            if mj.mj_geomDistance(m, data, int(g), int(h), clearance_m, None) < clearance_m:
+                return False
+        return True
 
     def free(q):
         nonlocal checks
@@ -56,13 +90,7 @@ def plan_joint_path(
         mj.mj_forward(m, data)
         if robot_contacts(m, data):
             return False
-        if pairs:
-            offsets = data.geom_xpos[pair_ids[:, 0]] - data.geom_xpos[pair_ids[:, 1]]
-            near = np.linalg.norm(offsets, axis=1) <= sphere_bounds
-            for g, h in pair_ids[near]:
-                if mj.mj_geomDistance(m, data, int(g), int(h), clearance_m, None) < clearance_m:
-                    return False
-        return True
+        return not clearance_m or clearance_free(data, pair_ids, sphere_bounds)
 
     def edge(a, b):
         n = max(1, int(np.ceil(np.max(np.abs(b - a)) / resolution_rad)))
@@ -85,6 +113,8 @@ def plan_joint_path(
             "physical_motion_allowed": False,
         }
 
+    if (static_pairs and not clearance_free(data, static_pair_ids, static_sphere_bounds)):
+        return report(None, "static_robot_obstacle_clearance", 0)
     if not free(start) or not free(target):
         return report(None, "start_or_goal_collision", 0)
     if edge(start, target):
